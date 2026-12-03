@@ -876,7 +876,7 @@ async function openSummary(){
   for(const id of SUMMARY_EXTRA){const g=sites[id];if(g&&primary(g)&&!seen.has(id)){seen.add(id);items.push({lab:null,g})}}
   // flow table: key flow gauges and structures
   const fl=Object.values(sites).filter(s=>s.series['00060']&&s.series['00060'].pts.length&&(tierOf(s,now)===1||(s.kind==='sfwmd'&&/^S\d/.test(s.code||'')))).sort((a,b)=>b.lat-a.lat);
-  box.innerHTML=`<div class="bshead"><b>Basin summary</b> <span class="small">${new Date().toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})} · elevations ft ${D} · last 12 months, with the same dates 1 and 2 years earlier where available</span><button id="bsClose">✕ Close</button></div>
+  box.innerHTML=`<div class="bshead"><b>Basin summary</b> <span class="small">${new Date().toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})} · elevations ft ${D} · last 12 months (USGS gauges also show the same dates 1 and 2 years earlier) · click a chart for details</span><button id="bsClose">✕ Close</button></div>
    <div class="bsgrid">${items.map((it,i)=>`<div class="bscard" data-i="${i}"><div class="bst">${esc(it.lab?it.lab.n:it.g.name)}</div><div class="bsv" id="bsv${i}">…</div><div style="height:150px"><canvas id="bsc${i}"></canvas></div></div>`).join('')}</div>
    ${fl.length?`<h3 style="margin:14px 4px 6px">Flows (cfs)</h3><table class="snap bsflow"><tr><th style="text-align:left">Gauge / structure</th><th>Now</th><th>Yesterday</th><th>1 wk ago</th><th>30 days ago</th><th>Long-term avg for today</th></tr>
      ${fl.map((s,i)=>{const v=snapVals(s.series['00060'].pts);const f=x=>x==null?'—':Math.round(x).toLocaleString();return `<tr><td style="text-align:left">${esc(s.kind==='sfwmd'?s.code+' – '+s.name:s.name)}</td><td class="n"><b>${f(v.now)}</b></td><td class="n">${f(v.d1)}</td><td class="n">${f(v.d7)}</td><td class="n">${f(v.d30)}</td><td class="n" id="bsq${i}">${s.kind==='sfwmd'||s.kind==='nws'?'—':'…'}</td></tr>`}).join('')}</table>
@@ -892,7 +892,7 @@ async function openSummary(){
     document.getElementById('bsv'+i).innerHTML=`<span class="dot" style="background:${st&&st.c||'#64748b'}"></span><b>${f2(E(sv.now))}</b> ft ${el!=null?D:'stage'} · ${sgn(sv.d7==null?null:sv.now-sv.d7)} ft/wk${sk&&el!=null?` · ${sgn(el-toD(regAt(sk,now)))} vs schedule`:''}${y100&&el!=null?` · ${(y100[1]-el).toFixed(1)} ft below 100-yr`:''}`;
     const ds=lakeDatasets(g,pc,h,null,sk,toD,refs,t0,t1,true);const cv=document.getElementById('bsc'+i);if(!cv)return;
     bsCharts.push(new Chart(cv,{type:'line',data:{datasets:ds.ds},options:chartOpts(t0,t1,'',false)}));
-    if(g.kind!=='nws')lakeHistory(g,1100).then(h3=>{const c=bsCharts.find(c=>c.canvas===cv);if(!c||box.style.display==='none')return;const d2=lakeDatasets(g,pc,h,h3,sk,toD,refs,t0,t1,true);c.data.datasets=d2.ds;c.update('none')})});
+    if(g.kind!=='nws'&&g.kind!=='sfwmd')lakeHistory(g,1100).then(h3=>{const c=bsCharts.find(c=>c.canvas===cv);if(!c||box.style.display==='none')return;const d2=lakeDatasets(g,pc,h,h3,sk,toD,refs,t0,t1,true);c.data.datasets=d2.ds;c.update('none')})});
 }
 
 /* ================= markers ================= */
