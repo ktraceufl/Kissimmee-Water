@@ -45,7 +45,15 @@ tr.click{cursor:pointer}tr.click:hover{background:#1e293b}
 .lakelbl:hover{background:#e0f2fe}
 .ramp{display:flex;align-items:stretch;margin-top:3px}.ramp span{flex:1;height:10px}
 .rampl{display:flex;justify-content:space-between;font-size:9px;color:#cbd5e1}
-.schedpop .leaflet-popup-content{width:420px!important;max-width:80vw}
+.schedpop .leaflet-popup-content{width:460px!important;max-width:82vw}
+.callout{margin:6px 0;padding:6px 8px;border-radius:8px;background:rgba(56,189,248,.12);border:1px solid rgba(56,189,248,.4);font-size:13px}
+table.snap{width:100%;border-collapse:collapse;margin:4px 0;font-size:11px}table.snap th{font-weight:400;color:#94a3b8;font-size:10px;padding:2px 3px;text-align:right}table.snap td{padding:3px;border-top:1px solid #1f2937;text-align:right}
+#bsum{position:fixed;top:56px;left:0;right:0;bottom:0;z-index:1500;background:#0b1220;overflow:auto;padding:10px 12px 40px;color:#e2e8f0}
+#bsum .bshead{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:8px}#bsum .bshead button{margin-left:auto}
+#bsum .bsgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px}
+#bsum .bscard{background:#111827;border:1px solid #1f2937;border-radius:10px;padding:8px;cursor:pointer}#bsum .bscard:hover{border-color:#38bdf8}
+#bsum .bst{font-weight:600;font-size:13px}#bsum .bsv{font-size:12px;margin:2px 0 4px;color:#cbd5e1}
+#bsum table.bsflow td,#bsum table.bsflow th{font-size:12px;padding:4px 6px}
 .gpop .leaflet-popup-content{width:400px!important;max-width:82vw}
 #toast{position:fixed;left:50%;top:66px;transform:translateX(-50%);background:#0c4a6e;padding:6px 12px;border-radius:6px;z-index:2000;display:none;font-size:12px}
 #prog{height:3px;background:var(--acc);width:0;position:fixed;top:56px;left:0;z-index:1500;transition:width .2s}
@@ -89,6 +97,7 @@ textarea{width:100%;height:120px;background:#0b1220;color:var(--ink);border:1px 
     <span id="tlabel">loading…</span>
     <select id="speed" title="Loop speed"><option value="600">Slow</option><option value="300" selected>Med</option><option value="120">Fast</option></select>
     <button id="btnLive" title="Jump to latest">Now</button>
+    <button id="btnSum" title="All lakes and key gauges at a glance">Basin summary</button>
   </div>
   <button id="btnPanel">☰</button>
 </header>
@@ -183,6 +192,7 @@ textarea{width:100%;height:120px;background:#0b1220;color:var(--ink);border:1px 
   <div id="dbody"><div id="dchart"><canvas id="dcv"></canvas></div><div id="dside"></div></div>
 </div>
 <div id="legend"></div>
+<div id="bsum" style="display:none"></div>
 <div id="toast"></div>
 
 <script>
@@ -459,6 +469,7 @@ function stop(){if(playing){clearInterval(playing);playing=null;$('#btnPlay').te
 $('#btnPlay').onclick=()=>{if(playing)return stop();$('#btnPlay').textContent='❚❚';if(cur>=frames.length-1)cur=-1;
   playing=setInterval(()=>{let n=cur+1;if(n>=frames.length){n=0}showFrame(n)},+$('#speed').value)};
 $('#speed').onchange=()=>{if(playing){stop();$('#btnPlay').click()}};
+$('#btnSum').onclick=()=>{const b=$('#bsum');b.style.display==='block'?closeSummary():openSummary()};
 $('#btnLive').onclick=()=>{stop();showFrame(frames.length-1)};
 
 /* ================= data model ================= */
@@ -808,60 +819,121 @@ function lakeGaugeFor(lab){
   let best=null,bd=1e9;for(const s of Object.values(sites)){if(!primary(s)||s.lat==null)continue;const d=Math.hypot(s.lat-lab.lat,(s.lon-lab.lon)*0.88);
     const named=re.test(lakeText(s));if(!(named&&lakeGauge(s)&&d<0.15)&&!(lakeGauge(s)&&d<0.03))continue;const sc=d-(named&&lakeGauge(s)?1:named?0.5:0);if(sc<bd){bd=sc;best=s}}
   return best}
-async function lakeHistory(g){ // ~11 months of daily-mean stage, in the gauge's raw reading space
-  if(g._hist&&Date.now()-g._histT<30*60e3)return g._hist;const pc=primary(g),start=Date.now()-335*864e5;let pts=[],note='';
+const _hist={};
+async function lakeHistory(g,days=370){ // daily-mean stage for the last `days`, in the gauge's raw reading space
+  const ck=g.id+'|'+days;if(_hist[ck]&&Date.now()-_hist[ck].t<30*60e3)return _hist[ck];
+  const pc=primary(g),start=Date.now()-days*864e5;let pts=[],note='';
   try{
-    if(g.kind==='sfwmd'&&g.sfIds&&g.sfIds.SFW_H){const j=await getJSON(`${SF_API}/cont/data?timeseriesIds=${g.sfIds.SFW_H}&reportType=timeseries&format=json&period=335days&datum=NAVD88`,{timeout:120000});
+    if(g.kind==='sfwmd'&&g.sfIds&&g.sfIds.SFW_H){const j=await getJSON(`${SF_API}/cont/data?timeseriesIds=${g.sfIds.SFW_H}&reportType=timeseries&format=json&period=${days}days&datum=NAVD88`,{timeout:180000});
       pts=(j.timeseries||[]).filter(r=>r.value!=null&&r.value>-9999).map(r=>[parseSf(r.timestamp),+r.value]).filter(p=>isFinite(p[0]))}
-    else if(g.kind==='usgs'||/^USGS-/.test(g.id)){
-      try{const j=await getJSON(`https://waterservices.usgs.gov/nwis/dv/?format=json&sites=${g.no}&parameterCd=${pc}&period=P335D&statCd=00003`,{timeout:60000});
+    else if(g.kind!=='nws'){
+      try{const j=await getJSON(`https://waterservices.usgs.gov/nwis/dv/?format=json&sites=${g.no}&parameterCd=${pc}&period=P${days}D&statCd=00003`,{timeout:60000});
         for(const ts of j.value.timeSeries||[])for(const v of ts.values[0].value){const x=+v.value;if(isFinite(x)&&x>-999)pts.push([Date.parse(v.dateTime.slice(0,10)+'T12:00:00-05:00'),x])}}catch(e){}
-      if(!pts.length){const j=await getJSON(`${newBase}/collections/daily/items?f=json&monitoring_location_id=USGS-${g.no}&parameter_code=${pc}&statistic_id=00003&time=${new Date(start).toISOString().slice(0,10)}/..&limit=500${cfg.key?'&api_key='+cfg.key:''}`,{timeout:60000});
+      if(!pts.length){const j=await getJSON(`${newBase}/collections/daily/items?f=json&monitoring_location_id=USGS-${g.no}&parameter_code=${pc}&statistic_id=00003&time=${new Date(start).toISOString().slice(0,10)}/..&limit=2000${cfg.key?'&api_key='+cfg.key:''}`,{timeout:60000});
         for(const f of j.features||[]){const x=+f.properties.value;if(isFinite(x))pts.push([Date.parse(f.properties.time.slice(0,10)+'T12:00:00-05:00'),x])}}}
   }catch(e){log('Lake history '+g.id+': '+e.message,'err')}
   const live=g.series[pc].pts;if(!pts.length)note=`only the last ${Math.round((Date.now()-live[0][0])/864e5)} days are available for this gauge`;
   const lastT=pts.length?pts.at(-1)[0]:0;pts=pts.concat(live.filter(p=>p[0]>lastT+12*3600e3));
   const day={};for(const [t,v] of pts){const k=Math.floor((t-5*3600e3)/864e5);(day[k]=day[k]||[]).push(v)}
   const out=Object.entries(day).map(([k,a])=>[(+k)*864e5+17*3600e3,a.reduce((x,y)=>x+y,0)/a.length]).sort((a,b)=>a[0]-b[0]);
-  g._histT=Date.now();g._hist={pts:out,note};return g._hist}
+  return _hist[ck]={t:Date.now(),pts:out,note}}
+// USGS long-term daily mean for each calendar day (period of record)
+const _stats={};
+async function usgsDayMean(g,pc){if(!g||g.kind==='sfwmd'||g.kind==='nws'||!/^\d+$/.test(g.no||''))return null;const ck=g.no+'|'+pc;if(ck in _stats)return _stats[ck];
+  _stats[ck]=null;try{const r=await fetch(`https://waterservices.usgs.gov/nwis/stat/?format=rdb&sites=${g.no}&statReportType=daily&statTypeCd=mean&parameterCd=${pc}`);if(!r.ok)return null;
+    const L=(await r.text()).split('\n').filter(l=>l&&l[0]!=='#');const h=L[0].split('\t'),im=h.indexOf('month_nu'),id=h.indexOf('day_nu'),iv=h.indexOf('mean_va'),iy=h.indexOf('begin_yr'),ie=h.indexOf('end_yr');const m={};
+    for(const l of L.slice(2)){const c=l.split('\t');if(c[iv]!=='')m[c[im]+'-'+c[id]]={v:+c[iv],yrs:c[iy]+'–'+c[ie]}}_stats[ck]=m}catch(e){}return _stats[ck]}
+function dayMeanToday(m){if(!m)return null;const d=new Date();return m[(d.getMonth()+1)+'-'+d.getDate()]||null}
+// "today / yesterday / week ago / 30 days ago / long-term average" values (raw space)
+function snapVals(pts,hist){const now=Date.now(),at=t=>{const src=(t>=pts[0][0])?pts:(hist||pts);const p=valueAt(src,t);return p&&now-p[0]<1.2*(now-t)+864e5?p[1]:null};
+  return {now:pts.at(-1)[1],t:pts.at(-1)[0],d1:at(now-864e5),d7:at(now-7*864e5),d30:at(now-30*864e5)}}
+const sgn=v=>v==null?'—':(v>=0?'+':'')+v.toFixed(2);
 function openSchedule(lab){
   const sc=lab.k?REG_SCHED[lab.k]:null;const g=lakeGaugeFor(lab);const pc=g&&primary(g);
-  const off=g?siteOff(g):lakeOff(lab);const D=cfg.datum,now=Date.now(),t0=now-335*864e5;
+  const off=g?siteOff(g):lakeOff(lab);const D=cfg.datum,now=Date.now(),t0=now-365*864e5,t1=now+14*864e5;
   const toD=v=>conv(v,'NGVD29',D,off),navD=v=>conv(v,'NAVD88',D,off);
   const regToday=sc?regAt(lab.k,now):null;
-  const last=g?g.series[pc].pts.at(-1):null;const el=last?rawToElev(g,pc,last[1]):null;
-  // reference levels (display datum)
-  const refs=[];if(g)for(const [k,v] of thresholdsRaw(g,now)){if(k==='reg')continue;const y=rawToElev(g,pc,v);if(y!=null)refs.push([k,y])}
-  const lf=lakeFIS(lab),fr=firmBFE[lab.n];let src=g?(fisFor(g)||{}).src:'';
-  if(lf){for(let i=refs.length-1;i>=0;i--)if(/^y\d/.test(refs[i][0]))refs.splice(i,1)}
-  if(!refs.some(r=>r[0]==='y100')){
-    if(lf){for(const k of ['y10','y25','y50','y100','y500'])if(lf[k]!=null)refs.push([k,navD(lf[k])]);src=lf.src}
-    else if(fr&&fr.bfe!=null){refs.push(['y100',conv(fr.bfe,/NGVD/.test(fr.datum)?'NGVD29':'NAVD88',D,off)]);src=`FEMA effective FIRM (NFHL ${fr.dfirm}): Zone ${fr.zone} static BFE ${fr.bfe} ${fr.datum}`}}
-  refs.sort((a,b)=>a[1]-b[1]);
+  const last=g?g.series[pc].pts.at(-1):null;const E=v=>v==null?null:(g?(rawToElev(g,pc,v)??v):v);const el=last?rawToElev(g,pc,last[1]):null;
+  const refs=lakeRefs(lab,g,pc,D,off);const src=refs.src;
   const proxy=g&&!lakeGauge(g);
   const gName=g?(g.kind==='sfwmd'?'SFWMD '+g.code:g.kind==='nws'?'NWS '+g.no:'USGS '+g.no)+' – '+g.name:'';
+  // next level above the lake (schedule first, then flood levels)
+  let nxt='';if(el!=null){if(sc&&el<toD(regToday))nxt=`${(toD(regToday)-el).toFixed(2)} ft below regulation schedule`;else if(sc)nxt=`${(el-toD(regToday)).toFixed(2)} ft above regulation schedule`;
+    const up=refs.list.find(r=>r[1]>el);if(up)nxt+=(nxt?' · ':'')+`${(up[1]-el).toFixed(2)} ft below ${SEV[up[0]].l}`}
   const html=`<b style="font-size:14px">${esc(lab.n)}</b><div class="small">${sc?`${esc(sc.name)} · controlled at ${esc(sc.str)}`:'Not a regulated pool – no regulation schedule'}</div>
+   ${g?`<div class="callout" id="schedCall">${el!=null?f2(el):f2(last[1])} ft ${el!=null?D:'(stage)'}${nxt?'<br>'+esc(nxt):''}</div>
+   <table class="snap" id="schedSnap"><tr><th>Today</th><th>Yesterday</th><th>1 wk ago</th><th>30 days ago</th><th>Long-term avg for today</th></tr><tr><td colspan="5" class="small">loading…</td></tr></table>`:'<div class="small" style="margin:6px 0">No live lake-level gauge found for this lake.</div>'}
    <table style="margin:6px 0">
-   ${g?`<tr><td>Current stage</td><td class="n"><b>${el!=null?f2(el):f2(last[1])}</b> ft ${el!=null?D:'(stage)'}</td><td class="small">${esc(fmtT(last[0]))}</td></tr>`:'<tr><td colspan="3" class="small">No live lake-level gauge found for this lake.</td></tr>'}
-   ${sc?`<tr><td>Regulation today</td><td class="n">${f2(toD(regToday))}</td><td class="small">${el!=null?((el-toD(regToday))>=0?'+':'')+(el-toD(regToday)).toFixed(2)+' ft vs schedule':''}</td></tr>`:''}
-   ${refs.map(([k,y])=>`<tr><td><span class="dot" style="background:${SEV[k].c}"></span>${SEV[k].l}</td><td class="n">${f2(y)}</td><td class="small">${el!=null?(el-y>=0?'+':'')+(el-y).toFixed(2)+' ft':''}</td></tr>`).join('')}
+   ${sc?`<tr><td><span class="dot" style="background:#111;border:1px solid #eab308"></span>Regulation today</td><td class="n">${f2(toD(regToday))}</td><td class="small">${el!=null?sgn(el-toD(regToday))+' ft':''}</td></tr>`:''}
+   ${refs.list.map(([k,y])=>`<tr><td><span class="dot" style="background:${SEV[k].c}"></span>${SEV[k].l}</td><td class="n">${f2(y)}</td><td class="small">${el!=null?sgn(el-y)+' ft':''}</td></tr>`).join('')}
    </table>
-   ${g?`<div style="height:240px"><canvas id="schedCv"></canvas></div><div id="schedNote" class="small" style="margin-top:4px">Loading 11 months of daily stage…</div>`:''}
+   ${g?`<div style="height:250px"><canvas id="schedCv"></canvas></div><div id="schedNote" class="small" style="margin-top:4px">Loading daily stage…</div>`:''}
    <div class="small" style="margin-top:4px">${g?'Gauge: '+esc(gName)+(proxy?' (no gauge in the lake itself – this is the nearest river gauge at the lake)':'')+'. ':''}${sc?'Schedule: '+esc(sc.src)+'. ':''}${src?'Flood levels: '+esc(src)+'. ':''}Elevations ft ${D}; NGVD29↔NAVD88 offset ${off.toFixed(2)} ft.</div>`;
-  L.popup({maxWidth:480,className:'schedpop'}).setLatLng([lab.lat,lab.lon]).setContent(html).openOn(map);
+  L.popup({maxWidth:500,className:'schedpop'}).setLatLng([lab.lat,lab.lon]).setContent(html).openOn(map);
   if(!g)return;
-  lakeHistory(g).then(h=>{if(schedChart){schedChart.destroy();schedChart=null}const cv=document.getElementById('schedCv');if(!cv)return;
-    const obs=h.pts.map(p=>({x:p[0],y:rawToElev(g,pc,p[1])??p[1]}));const ys=obs.map(p=>p.y);
-    const t1=now+2*864e5,ds=[{label:'Lake stage (daily mean)',data:obs,borderColor:'#38bdf8',borderWidth:2,pointRadius:0}];
-    let lo=Math.min(...ys),hi=Math.max(...ys);
-    if(sc){const line=[];for(let t=t0;t<=t1;t+=864e5)line.push({x:t,y:toD(regAt(lab.k,t))});ds.push({label:'Regulation schedule',data:line,borderColor:'#eab308',borderWidth:2,pointRadius:0});
-      for(const p of line){lo=Math.min(lo,p.y);hi=Math.max(hi,p.y)}}
-    const hidden=[];for(const [k,y] of refs){if(y>hi+6||y<lo-4){hidden.push(SEV[k].l);continue}ds.push({label:SEV[k].l+' '+f2(y),data:[{x:t0,y},{x:t1,y}],borderColor:SEV[k].c,borderDash:[6,4],borderWidth:1.5,pointRadius:0})}
-    schedChart=new Chart(cv,{type:'line',data:{datasets:ds},options:{responsive:true,maintainAspectRatio:false,animation:false,parsing:false,interaction:{mode:'nearest',intersect:false},
-      plugins:{legend:{labels:{color:'#cbd5e1',boxWidth:10,font:{size:9}}},tooltip:{callbacks:{title:i=>new Date(i[0].parsed.x).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}),label:c=>c.dataset.label.replace(/ [\d.-]+$/,'')+': '+c.parsed.y.toFixed(2)}}},
-      scales:{x:{type:'linear',min:t0,max:t1,ticks:{color:'#94a3b8',stepSize:30.44*864e5,callback:v=>new Date(v).toLocaleDateString('en-US',{month:'short',year:'2-digit'})},grid:{color:'#1f2937'}},
-        y:{title:{display:true,text:'ft '+(rawToElev(g,pc,last[1])!=null?D:'stage'),color:'#94a3b8'},ticks:{color:'#94a3b8'},grid:{color:'#1f2937'}}}}});
-    const nt=document.getElementById('schedNote');if(nt)nt.textContent=`Daily mean stage, ${new Date(t0).toLocaleDateString('en-US',{month:'short',year:'numeric'})} – today.${h.note?' Note: '+h.note+'.':''}${hidden.length?' Off the chart (much higher/lower): '+hidden.join(', ')+'.':''}`});
+  const draw=(h,h3)=>{if(schedChart){schedChart.destroy();schedChart=null}const cv=document.getElementById('schedCv');if(!cv)return;
+    const ds=lakeDatasets(g,pc,h,h3,sc?lab.k:null,toD,refs.list,t0,t1);
+    schedChart=new Chart(cv,{type:'line',data:{datasets:ds.ds},options:chartOpts(t0,t1,'ft '+(el!=null?D:'stage'),true)});
+    const nt=document.getElementById('schedNote');if(nt)nt.textContent=`Daily mean stage over the last 12 months${h3?'; thin lines are the same dates in earlier years':' (earlier years loading…)'}.${h.note?' Note: '+h.note+'.':''}${ds.hidden.length?' Off the chart: '+ds.hidden.join(', ')+'.':''}`};
+  lakeHistory(g,370).then(async h=>{draw(h,null);
+    const sv=snapVals(g.series[pc].pts,h.pts),m=dayMeanToday(await usgsDayMean(g,pc));const tb=document.getElementById('schedSnap');
+    if(tb)tb.rows[1].innerHTML=[sv.now,sv.d1,sv.d7,sv.d30].map(v=>`<td class="n">${v==null?'—':f2(E(v))}</td>`).join('')+`<td class="n">${m?f2(E(m.v))+`<div class="small">${m.yrs}</div>`:'—'}</td>`;
+    const cl=document.getElementById('schedCall');if(cl&&sv.d1!=null)cl.innerHTML+=`<div class="small">${sgn(sv.now-sv.d1)} ft last day · ${sgn(sv.d7==null?null:sv.now-sv.d7)} last week · ${sgn(sv.d30==null?null:sv.now-sv.d30)} last 30 days</div>`;
+    if(g.kind!=='nws'){const h3=await lakeHistory(g,1100);if(document.getElementById('schedCv'))draw(h,h3)}});
+}
+function lakeRefs(lab,g,pc,D,off){
+  const navD=v=>conv(v,'NAVD88',D,off),now=Date.now();const list=[];
+  if(g)for(const [k,v] of thresholdsRaw(g,now)){if(k==='reg')continue;const y=rawToElev(g,pc,v);if(y!=null)list.push([k,y])}
+  const lf=lakeFIS(lab),fr=firmBFE[lab.n];let src=g?(fisFor(g)||{}).src:'';
+  if(lf){for(let i=list.length-1;i>=0;i--)if(/^y\d/.test(list[i][0]))list.splice(i,1)}
+  if(!list.some(r=>r[0]==='y100')){
+    if(lf){for(const k of ['y10','y25','y50','y100','y500'])if(lf[k]!=null)list.push([k,navD(lf[k])]);src=lf.src}
+    else if(fr&&fr.bfe!=null){list.push(['y100',conv(fr.bfe,/NGVD/.test(fr.datum)?'NGVD29':'NAVD88',D,off)]);src=`FEMA effective FIRM (NFHL ${fr.dfirm}): Zone ${fr.zone} static BFE ${fr.bfe} ${fr.datum}`}}
+  list.sort((a,b)=>a[1]-b[1]);return {list,src}}
+function lakeDatasets(g,pc,h,h3,schedKey,toD,refs,t0,t1,small){
+  const E=v=>rawToElev(g,pc,v)??v;const obs=h.pts.filter(p=>p[0]>=t0).map(p=>({x:p[0],y:E(p[1])}));
+  const ds=[{label:'Last 12 months',data:obs,borderColor:'#38bdf8',backgroundColor:'rgba(56,189,248,.28)',fill:'start',borderWidth:2,pointRadius:0,order:5}];
+  let ys=obs.map(p=>p.y);
+  if(h3){for(const [yb,col] of [[1,'#f59e0b'],[2,'#c084fc']]){const sh=yb*365*864e5;const d=h3.pts.filter(p=>p[0]+sh>=t0&&p[0]+sh<=t1&&p[0]<t0+sh).map(p=>({x:p[0]+sh,y:E(p[1])}));
+    if(d.length>20){ds.push({label:yb===1?'1 year earlier':'2 years earlier',data:d,borderColor:col,borderWidth:1.2,pointRadius:0,order:4});ys=ys.concat(d.map(p=>p.y))}}}
+  let lo=Math.min(...ys),hi=Math.max(...ys);
+  if(schedKey){const line=[];for(let t=t0;t<=t1;t+=864e5)line.push({x:t,y:toD(regAt(schedKey,t))});ds.push({label:'Regulation schedule',data:line,borderColor:small?'#e5e7eb':'#eab308',borderWidth:2,pointRadius:0,order:3});for(const p of line){lo=Math.min(lo,p.y);hi=Math.max(hi,p.y)}}
+  const hidden=[];for(const [k,y] of refs){if(small&&!/^(y100|minor|moderate|major)$/.test(k))continue;if(y>hi+(small?3:6)||y<lo-4){hidden.push(SEV[k].l);continue}
+    ds.push({label:SEV[k].l+' '+f2(y),data:[{x:t0,y},{x:t1,y}],borderColor:SEV[k].c,borderDash:k==='y100'?[]:[6,4],borderWidth:k==='y100'?2:1.4,pointRadius:0,order:2})}
+  return {ds,hidden}}
+function chartOpts(t0,t1,ytitle,legend){return {responsive:true,maintainAspectRatio:false,animation:false,parsing:false,interaction:{mode:'nearest',intersect:false},
+  plugins:{legend:{display:legend,labels:{color:'#cbd5e1',boxWidth:10,font:{size:9}}},tooltip:{callbacks:{title:i=>new Date(i[0].parsed.x).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}),label:c=>c.dataset.label.replace(/ [\d.-]+$/,'')+': '+c.parsed.y.toFixed(2)}}},
+  scales:{x:{type:'linear',min:t0,max:t1,ticks:{color:'#94a3b8',stepSize:30.44*864e5,maxRotation:0,autoSkip:true,callback:v=>new Date(v).toLocaleDateString('en-US',{month:'short',year:'2-digit'})},grid:{color:'#1f2937'}},
+    y:{title:{display:!!ytitle,text:ytitle,color:'#94a3b8'},ticks:{color:'#94a3b8'},grid:{color:'#1f2937'}}}}}
+
+/* ================= basin summary (small-multiples of lakes / key gauges + flow table) ================= */
+const SUMMARY_EXTRA=['USGS-02264000','USGS-02263800','USGS-02266300']; // extra gauge ids to include in the basin summary
+let bsCharts=[];
+function closeSummary(){for(const c of bsCharts)c.destroy();bsCharts=[];document.getElementById('bsum').style.display='none'}
+async function openSummary(){
+  const box=document.getElementById('bsum');box.style.display='block';const D=cfg.datum,now=Date.now(),t0=now-365*864e5,t1=now+14*864e5;
+  const items=[],seen=new Set();
+  for(const lab of LAKE_LABELS.filter(l=>!l.minor)){const g=lakeGaugeFor(lab);if(!g||seen.has(g.id))continue;seen.add(g.id);items.push({lab,g})}
+  for(const id of SUMMARY_EXTRA){const g=sites[id];if(g&&primary(g)&&!seen.has(id)){seen.add(id);items.push({lab:null,g})}}
+  // flow table: key flow gauges and structures
+  const fl=Object.values(sites).filter(s=>s.series['00060']&&s.series['00060'].pts.length&&(tierOf(s,now)===1||(s.kind==='sfwmd'&&/^S\d/.test(s.code||'')))).sort((a,b)=>b.lat-a.lat);
+  box.innerHTML=`<div class="bshead"><b>Basin summary</b> <span class="small">${new Date().toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})} · elevations ft ${D} · last 12 months, with the same dates 1 and 2 years earlier where available</span><button id="bsClose">✕ Close</button></div>
+   <div class="bsgrid">${items.map((it,i)=>`<div class="bscard" data-i="${i}"><div class="bst">${esc(it.lab?it.lab.n:it.g.name)}</div><div class="bsv" id="bsv${i}">…</div><div style="height:150px"><canvas id="bsc${i}"></canvas></div></div>`).join('')}</div>
+   ${fl.length?`<h3 style="margin:14px 4px 6px">Flows (cfs)</h3><table class="snap bsflow"><tr><th style="text-align:left">Gauge / structure</th><th>Now</th><th>Yesterday</th><th>1 wk ago</th><th>30 days ago</th><th>Long-term avg for today</th></tr>
+     ${fl.map((s,i)=>{const v=snapVals(s.series['00060'].pts);const f=x=>x==null?'—':Math.round(x).toLocaleString();return `<tr><td style="text-align:left">${esc(s.kind==='sfwmd'?s.code+' – '+s.name:s.name)}</td><td class="n"><b>${f(v.now)}</b></td><td class="n">${f(v.d1)}</td><td class="n">${f(v.d7)}</td><td class="n">${f(v.d30)}</td><td class="n" id="bsq${i}">${s.kind==='sfwmd'||s.kind==='nws'?'—':'…'}</td></tr>`}).join('')}</table>
+     <div class="small" style="margin:4px">Long-term averages are USGS daily means for this calendar date over each gauge's period of record; none are published for SFWMD structures.</div>`:''}`;
+  document.getElementById('bsClose').onclick=closeSummary;
+  box.querySelectorAll('.bscard').forEach(el=>el.onclick=()=>{const it=items[+el.dataset.i];closeSummary();if(it.lab){map.setView([it.lab.lat,it.lab.lon],Math.max(map.getZoom(),11));openSchedule(it.lab)}else{map.setView([it.g.lat,it.g.lon],Math.max(map.getZoom(),12));openGaugePopup(it.g.id)}});
+  pool(fl.map((s,i)=>[s,i]),4,async([s,i])=>{const m=dayMeanToday(await usgsDayMean(s,'00060'));const c=document.getElementById('bsq'+i);if(c&&s.kind!=='sfwmd'&&s.kind!=='nws')c.innerHTML=m?Math.round(m.v).toLocaleString()+`<div class="small">${m.yrs}</div>`:'—'});
+  await pool(items.map((it,i)=>[it,i]),3,async([it,i])=>{const g=it.g,pc=primary(g),off=siteOff(g),toD=v=>conv(v,'NGVD29',D,off);
+    const refs=it.lab?lakeRefs(it.lab,g,pc,D,off).list:thresholdsRaw(g,now).filter(r=>r[0]!=='reg').map(([k,v])=>[k,rawToElev(g,pc,v)]).filter(r=>r[1]!=null);
+    const sk=it.lab&&it.lab.k?it.lab.k:null;const h=await lakeHistory(g,370);if(box.style.display==='none')return;
+    const sv=snapVals(g.series[pc].pts,h.pts),E=v=>v==null?null:(rawToElev(g,pc,v)??v),el=rawToElev(g,pc,sv.now);
+    const y100=refs.find(r=>r[0]==='y100');const st=statusOf(g,sv.now,now);
+    document.getElementById('bsv'+i).innerHTML=`<span class="dot" style="background:${st&&st.c||'#64748b'}"></span><b>${f2(E(sv.now))}</b> ft ${el!=null?D:'stage'} · ${sgn(sv.d7==null?null:sv.now-sv.d7)} ft/wk${sk&&el!=null?` · ${sgn(el-toD(regAt(sk,now)))} vs schedule`:''}${y100&&el!=null?` · ${(y100[1]-el).toFixed(1)} ft below 100-yr`:''}`;
+    const ds=lakeDatasets(g,pc,h,null,sk,toD,refs,t0,t1,true);const cv=document.getElementById('bsc'+i);if(!cv)return;
+    bsCharts.push(new Chart(cv,{type:'line',data:{datasets:ds.ds},options:chartOpts(t0,t1,'',false)}));
+    if(g.kind!=='nws')lakeHistory(g,1100).then(h3=>{const c=bsCharts.find(c=>c.canvas===cv);if(!c||box.style.display==='none')return;const d2=lakeDatasets(g,pc,h,h3,sk,toD,refs,t0,t1,true);c.data.datasets=d2.ds;c.update('none')})});
 }
 
 /* ================= markers ================= */
