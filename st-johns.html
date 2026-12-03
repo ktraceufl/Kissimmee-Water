@@ -582,12 +582,15 @@ async function loadSFWMD_data(){
   }
   log(`SFWMD: ${Object.keys(pick).length} sites, ${want.length} live datasets`,'ok');
   const chunks=[];for(let i=0;i<want.length;i+=8)chunks.push(want.slice(i,i+8));
-  await pool(chunks,4,async ch=>{
+  const getCh=async ch=>{
     const map_={};ch.forEach(w=>map_[w[0]]=w);
     const j=await getJSON(`${SF_API}/cont/data?timeseriesIds=${ch.map(w=>w[0]).join(',')}&reportType=timeseries&format=json&period=30days&datum=NAVD88`,{timeout:120000});
     const by={};for(const row of j.timeseries||[]){if(row.value==null||row.value<=-9999)continue;(by[row.timeseriesID]=by[row.timeseriesID]||[]).push([parseSf(row.timestamp),+row.value])}
-    for(const [tid,pts] of Object.entries(by)){const w=map_[tid];if(w)addSeries(sites[w[1]],w[2],w[3],pts.filter(p=>isFinite(p[0])))}
-  });
+    for(const [tid,pts] of Object.entries(by)){const w=map_[tid];if(w)addSeries(sites[w[1]],w[2],w[3],pts.filter(p=>isFinite(p[0])))}};
+  const tryCh=async ch=>{for(let k=0;k<2;k++){try{await getCh(ch);return}catch(e){if(k)log('SFWMD data '+ch.map(w=>sites[w[1]].code).join(',')+': '+e.message,'err');else await new Promise(r=>setTimeout(r,2500))}}};
+  await pool(chunks,4,tryCh);
+  const miss=want.filter(w=>!(sites[w[1]].series[w[2]]||{}).pts);   // retry anything still missing one at a time
+  if(miss.length)await pool(miss.map(w=>[w]),3,tryCh);
 }
 async function sfRealtime(s){ // site-specific datum offset + current gate/flow snapshot
   if(s.sfRT)return s.sfRT;
@@ -773,7 +776,8 @@ function openGaugePopup(id){
 }
 function lakeGaugeFor(lab){
   const m=LAKE_GAUGE[lab.n];if(m&&sites[m]&&primary(sites[m]))return sites[m];
-  const a=lakeSites(lab);if(a.length)return a[0];
+  const a=lakeSites(lab).filter(s=>primary(s));if(a.length)return a.sort((x,y)=>(lakeGauge(y)?1:0)-(lakeGauge(x)?1:0))[0];
+  if(lab.k){let best=null,bd=0.15;for(const s of Object.values(sites)){if(!primary(s)||!lakeGauge(s)||schedKey(lakeText(s))!==lab.k)continue;const d=Math.hypot(s.lat-lab.lat,(s.lon-lab.lon)*0.88);if(d<bd){bd=d;best=s}}if(best)return best}
   const key=(lab.fis.split(' ').filter(w=>w.length>3&&!/LAKE/.test(w))[0]||'@@');const re=new RegExp('\\b'+key+'\\b','i');
   let best=null,bd=1e9;for(const s of Object.values(sites)){if(!primary(s)||s.lat==null)continue;const d=Math.hypot(s.lat-lab.lat,(s.lon-lab.lon)*0.88);
     const named=re.test(lakeText(s));if(!(named&&lakeGauge(s)&&d<0.15)&&!(lakeGauge(s)&&d<0.03))continue;const sc=d-(named&&lakeGauge(s)?1:named?0.5:0);if(sc<bd){bd=sc;best=s}}
@@ -872,7 +876,7 @@ function closeSummary(){for(const c of bsCharts)c.destroy();bsCharts=[];document
 async function openSummary(){
   const box=document.getElementById('bsum');box.style.display='block';const D=cfg.datum,now=Date.now(),t0=now-365*864e5,t1=now+14*864e5;
   const items=[],seen=new Set();
-  for(const lab of LAKE_LABELS.filter(l=>!l.minor)){const g=lakeGaugeFor(lab);if(!g||seen.has(g.id))continue;seen.add(g.id);items.push({lab,g})}
+  for(const lab of LAKE_LABELS.slice().sort((a,b)=>b.lat-a.lat)){const g=lakeGaugeFor(lab);if(!g||seen.has(g.id)||(lab.minor&&!lakeGauge(g)))continue;seen.add(g.id);items.push({lab,g})}
   for(const id of SUMMARY_EXTRA){const g=sites[id];if(g&&primary(g)&&!seen.has(id)){seen.add(id);items.push({lab:null,g})}}
   // flow table: key flow gauges and structures
   const fl=Object.values(sites).filter(s=>s.series['00060']&&s.series['00060'].pts.length&&(tierOf(s,now)===1||(s.kind==='sfwmd'&&/^S\d/.test(s.code||'')))).sort((a,b)=>b.lat-a.lat);
@@ -1092,6 +1096,7 @@ async function loadAll(full){
   if(cfg.ly.sfwmd){status('sfwmd','SFWMD loading…');try{await loadSFWMD_data();status('sfwmd',`SFWMD ✓ ${Object.values(sites).filter(s=>s.kind==='sfwmd').length} sites`)}catch(e){log('SFWMD DBHYDRO: '+e.message,'err');status('sfwmd','SFWMD: unavailable',true)}}
   const n=Object.values(sites).filter(s=>kindOf(s)).length;log(`Gauges with data: ${n}`,'ok');
   await loadNWS();
+  if(prev!==sites)for(const [id,p] of Object.entries(prev)){if(!p.series||!Object.keys(p.series).length)continue;const c=sites[id];if(!c){sites[id]=p;continue}for(const k in p.series)if(!c.series[k]||!c.series[k].pts.length)c.series[k]=p.series[k]}
   buildMarkers();renderTables();showFrame(frames.length-1);
   loadGaugeFirm().catch(e=>log('FEMA FIRM at gauges: '+e.message,'err'));
   if(!refLoaded||full){refLoaded=true;loadHUC()}
