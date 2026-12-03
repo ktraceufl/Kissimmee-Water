@@ -917,7 +917,9 @@ function closeSummary(){for(const c of bsCharts)c.destroy();bsCharts=[];document
 async function openSummary(){
   const box=document.getElementById('bsum');box.style.display='block';const D=cfg.datum,now=Date.now(),t0=now-365*864e5,t1=now+14*864e5;
   const items=[],seen=new Set();
-  for(const lab of LAKE_LABELS.slice().sort((a,b)=>b.lat-a.lat)){const g=lakeGaugeFor(lab);if(!g||seen.has(g.id)||(lab.minor&&!lakeGauge(g)))continue;seen.add(g.id);items.push({lab,g})}
+  const own=(lab,g)=>{const k=lab.fis.split(' ').filter(w=>w.length>3&&!/LAKE/.test(w))[0];return k&&new RegExp('\\b'+k.slice(0,5),'i').test(lakeText(g))};
+  for(const pass of [0,1])for(const lab of LAKE_LABELS){if(!!lab.minor!==!!pass)continue;const g=lakeGaugeFor(lab);if(!g||seen.has(g.id)||(lab.minor&&!(lakeGauge(g)&&own(lab,g))))continue;seen.add(g.id);items.push({lab,g})}
+  items.sort((a,b)=>b.lab.lat-a.lab.lat);
   for(const id of SUMMARY_EXTRA){const g=sites[id];if(g&&primary(g)&&!seen.has(id)){seen.add(id);items.push({lab:null,g})}}
   // flow table: key flow gauges and structures
   const fl=Object.values(sites).filter(s=>s.series['00060']&&s.series['00060'].pts.length&&(tierOf(s,now)===1||(s.kind==='sfwmd'&&/^S\d/.test(s.code||'')))).sort((a,b)=>b.lat-a.lat);
